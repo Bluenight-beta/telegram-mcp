@@ -1,0 +1,17 @@
+{
+  "name": "telegram-mcp",
+  "version": "1.0.0",
+  "description": "Telegram MCP server — 12 tools for messaging, stickers, voice, and search via Model Context Protocol",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "express": "^4.21.0",
+    "grammy": "^1.21.0",
+    "zod": "^3.23.8"
+  },
+  "keywords": ["mcp", "telegram", "model-context-protocol", "claude", "bot", "grammy"],
+  "license": "MIT"
+}
