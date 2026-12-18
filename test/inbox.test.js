@@ -16,7 +16,9 @@ test("invalid owner/token/flags cannot start",()=>{
     assert.throws(()=>config({...env,TELEGRAM_OWNER_ID:id}));
   assert.throws(()=>config({...env,TELEGRAM_BOT_TOKEN:""}));
   assert.throws(()=>config({...env,TELEGRAM_ALLOW_OWNER_SEND:"yes"}));
+  assert.throws(()=>config({...env,TELEGRAM_ALLOW_OWNER_DIRECT_TEXT:"yes"}));
   assert.equal(conf.writable,false);
+  assert.equal(conf.directText,false);
   assert.notEqual(config({...env,TELEGRAM_OWNER_ID:"112"}).identity,conf.identity);
   assert.notEqual(config({...env,TELEGRAM_BOT_TOKEN:"556:"+"x".repeat(32)}).identity,conf.identity);
 });
@@ -25,6 +27,15 @@ test("owner, private DM and native forward must each independently match",()=>{
     {from:{id:111,is_bot:true}},{from:{id:111}},{sender_chat:{}},{business_connection_id:"b"},{forward_origin:null},{forward_origin:{type:"unknown"}},{is_automatic_forward:true}])
     assert.equal(project({...msg,...patch},111),null);
   assert.equal(project(msg,111).text,msg.text);
+});
+test("optional direct text does not relax the owner and chat whitelist",()=>{
+  const {forward_origin,...direct}=msg;
+  assert.equal(project(direct,111),null);
+  assert.equal(project(direct,111,true).origin.type,"direct");
+  for (const patch of [{chat:{id:111,type:"group"}},{chat:{id:112,type:"private"}},{from:{id:112,is_bot:false}},
+    {forward_origin:{type:"invalid"}},{from:{id:111,is_bot:true}},{text:"  "},{text:undefined,document:{file_id:"not-read"}},
+    {via_bot:{id:9}},{is_from_offline:true},{sender_business_bot:{id:9}},{guest_query_id:"g"},{is_topic_message:true}])
+    assert.equal(project({...direct,...patch},111,true),null);
 });
 test("allowlisted forward origin and attachment metadata never include media credentials or imported private identities",()=>{
   const input={...msg,forward_origin:{type:"channel",date:8,chat:{id:-123,title:"Source",username:"private"},message_id:3},text:undefined,caption:"caption",
@@ -49,12 +60,25 @@ test("atomic durable offset, bounded paging, deduplication, expired offsets",t=>
     assert.equal(statSync(join(c.dir,readdirSync(c.dir)[0])).mode&0o777,0o600);
   } finally{s.close();}
 });
+test("previously retained direct text is inaccessible and not replyable with direct mode off",async t=>{
+  const c=setup(t);const store=openStore(c);
+  const {forward_origin,...direct}=msg;
+  try {
+    store.ingest([{update_id:1,message:direct},{update_id:2,message:{...msg,message_id:2}}],111,1000,true);
+    const deps={conf:{...conf,writable:true},store,api:assert.fail};
+    assert.deepEqual((await callTool("telegram_read_forwards",{},deps)).records.map(r=>r.message_id),[2]);
+    await assert.rejects(callTool("telegram_read_owner_inbox",{},deps),/unavailable/);
+    await assert.rejects(callTool("telegram_send_to_owner",{reply_to:1,text:"not sent"},deps),/Invalid/);
+    deps.conf.directText=true;
+    assert.deepEqual((await callTool("telegram_read_owner_inbox",{},deps)).records.map(r=>r.message_id),[1,2]);
+  } finally {store.close();}
+});
 test("unsafe state directory refused",t=>{
   const c=setup(t);chmodSync(c.dir,0o755);assert.throws(()=>openStore(c));
 });
 test("read-only mode rejects direct send and unknown tools before network",async()=>{
   const deps={conf,api:assert.fail,store:{}};
-  assert.deepEqual(toolsFor(false).map(t=>t.name),["telegram_read_forwards"]);
+  assert.deepEqual(toolsFor(conf).map(t=>t.name),["telegram_read_forwards"]);
   for (const name of ["telegram_send_to_owner","telegram_get_chats","telegram_send_sticker","telegram_send_voice"])
     await assert.rejects(callTool(name,{text:"hi"},deps),/unavailable/);
   for (const args of [{after:-1},{limit:51},{limit:0},{after:"1"},{chat_id:222}])
