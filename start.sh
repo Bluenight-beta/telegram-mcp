@@ -1,6 +1,5 @@
-#!/bin/bash
+#!/bin/sh
+# Intended for use as a local MCP stdio command; stdout belongs to MCP.
+set -eu
 cd "$(dirname "$0")"
-if [ -f .env ]; then
-  set -a; source .env; set +a
-fi
 exec node server.js

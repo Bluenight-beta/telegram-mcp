@@ -1,17 +1,11 @@
 {
   "name": "telegram-mcp",
-  "version": "1.0.0",
-  "description": "Telegram MCP server — 12 tools for messaging, stickers, voice, and search via Model Context Protocol",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Owner-only forwarded Telegram inbox over local MCP stdio",
+  "license": "MIT",
   "type": "module",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.1",
-    "express": "^4.21.0",
-    "grammy": "^1.21.0",
-    "zod": "^3.23.8"
-  },
-  "keywords": ["mcp", "telegram", "model-context-protocol", "claude", "bot", "grammy"],
-  "license": "MIT"
+  "engines": {"node": ">=24.0.0"},
+  "scripts": {"start": "node server.js", "test": "node --test test/*.test.js"},
+  "dependencies": {"@modelcontextprotocol/sdk": "^1.12.1"}
 }

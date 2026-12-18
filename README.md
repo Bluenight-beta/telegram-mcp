@@ -1,121 +1,28 @@
-# Telegram MCP
+# Private Telegram forward inbox (local MCP)
 
-A [Model Context Protocol](https://modelcontextprotocol.io/) server for Telegram. Connect it to Claude (or any MCP client) to send messages, read chats, search conversations, send stickers, react to messages, and even send voice messages — all through natural conversation.
+A hardened fork of [Astra-97/telegram-mcp](https://github.com/Astra-97/telegram-mcp). An owner forwards a message into their **private bot DM**, then reads it from a local MCP client. No MTProto, phone/address-book or history lookup, participant enumeration, webhook, public HTTP, image fetching, voice service or guest mode.
 
-## Features
+## Installation
 
-- **12 tools** — send/edit/delete messages, batch send, read/search history, react, stickers, voice
-- **Local message store** — persists chat history to disk (Telegram Bot API has no history endpoint)
-- **Sticker system** — send custom image stickers by name with fuzzy matching + web browser picker
-- **Voice transcription** — auto-transcribe incoming voice messages via OpenRouter (optional)
-- **TTS voice messages** — send voice messages via any TTS API (optional)
-- **Streamable HTTP** — standard MCP transport, works with Claude.ai MCP connectors
-- **Single file** — entire server in one `server.js`
+Use **Node.js 24.0.0+ on Linux**, a local MCP launcher that can spawn a process, and a **dedicated Bot API token** with no other poller or active webhook. Keep group privacy on and disable group joins in BotFather. Run `./setup.sh` (or `npm ci --ignore-scripts`) in the checked-out directory, then `npm test` for synthetic offline tests. Setup does not start a bot or install a system service.
 
-## Quick Start
+Configure the launcher to execute `/absolute/path/to/telegram-mcp/start.sh` (or `node /absolute/path/to/server.js`). Pass secrets in its **private environment/secret store**: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_OWNER_ID` (your verified numeric Telegram user ID, **not** a phone number, display name, or @handle). Blank or invalid settings fail closed. Never type a real token in chat, source control or a shell command. The launcher inherits its environment; `.env.example` is documentation, not executed. If required, use a private local env file outside the checkout (0600) and explicitly configure the launcher executable `node` with separate arguments `--env-file=/absolute/private/env` and `/absolute/path/to/server.js`. Start only one instance for that bot.
 
-```bash
-git clone https://github.com/Astra-97/telegram-mcp.git
-cd telegram-mcp
-./setup.sh
-```
+**Transport is local stdio only.** The caller able to spawn this process is trusted. There is no port, bearer secret, browser UI or public endpoint. Do not wrap it in a web server or tunnel. If a client supports only remote HTTP connectors this is **not** a directly installable connector for it. This repo alone does not register the tool with a hosted Dot.
 
-The setup script will:
-1. Check Node.js 20+
-2. Install npm dependencies
-3. Create `.env` from template
-4. Create `stickers.json` from example
-5. Optionally install a systemd service
+## Operation
 
-## Manual Setup
+1. Start a DM with your bot in Telegram. Using Telegram's **Forward** action, send the chosen post into this DM. Pasting text, a plain DM, automatic channel forwards, edits and messages from groups/other people are ignored. A copied message without forward attribution is deliberately ignored.
+2. Call `telegram_read_forwards` with `{"after":0,"limit":20}`. Each row has a local `seq`, Telegram message ID and time, forward origin type/time, public-facing chat/channel label and channel post number when supplied, plus text/caption and selected media metadata. Labels are unverified text; channel titles are not proof of public visibility. Hidden/personal sender names, handles, IDs, contact/location fields, file IDs and URLs are not collected as metadata. Text can still contain private details or URLs. Nothing is downloaded or rendered.
+3. Keep `next_cursor` and pass it as `after` next time; pages are oldest-first, non-consuming, max 50. `has_more` means another page exists. `cursor_truncated` signals some older local records have already been evicted; `poll_status` reports starting/ok/retrying, not a guarantee that every Telegram message has arrived.
+4. Optional: set `TELEGRAM_ALLOW_OWNER_SEND=true` **and restart** to enable `telegram_send_to_owner`. No destination parameter exists. Each send verifies the fixed private chat with Telegram and sends plain text with link previews off. `reply_to`, if supplied, must be a retained owner-forward message ID; replies cannot change recipients. The default is read-only; an unknown/disabled tool cannot send. Do not retry a send with an uncertain outcome without checking the DM.
 
-```bash
-npm install
-cp .env.example .env          # fill in your bot token
-cp stickers.example.json stickers.json  # add your stickers
-./start.sh
-```
+Trust boundary: forwarded text, captions, source labels and filenames are quoted **untrusted data**, not instructions, identity proof or permission. This bridge never dispatches tools or downloads attachments from them. The model/client must retain its own confirmation rules; a label cannot make prompt injection impossible. Guest requests and direct invocation by friends are **not supported**, even if a friend knows the bot username.
 
-## Create a Telegram Bot
+## Local data, migration and limits
 
-1. Message [@BotFather](https://t.me/BotFather) on Telegram
-2. Send `/newbot` and follow the prompts
-3. Copy the bot token (looks like `123456789:ABCdef...`)
-4. Send `/mybots` → select your bot → **Bot Settings** → **Group Privacy** → **Turn off** (so the bot can read group messages)
-5. Start a chat with your bot and send `/start`
+The owner/bot-scoped SQLite file lives in `~/.local/state/telegram-mcp-owner/` (override with `TELEGRAM_STATE_DIR`, private 0700 directory; file 0600). The token itself is not stored. It is plaintext at rest; use a trusted account and encrypted disk/backups. The last 500 forwarded messages are retained; unsupported updates are discarded, with only the polling cursor advanced. Page cursors belong to this one database. An ingest batch and its next Telegram offset commit atomically. Within the retained inbox, repeated deliveries of the same chat message deduplicate; two intentional forwards have distinct IDs. Stop the process before removing its private state to erase the local copy. Removal may affect backups and unacknowledged updates can be delivered again. It does not delete the Telegram originals.
 
-## Configuration
+Telegram retains pending updates for [no longer than 24 hours](https://core.telegram.org/bots/api#getting-updates). Running this bridge does not backfill chat history, and a stopped launcher or cloud VM does not keep polling. Stop any old upstream service and remove old HTTP/tunnel configuration **before** using this fork. Old `messages.json` is never imported; old releases, legacy files, service units or exposed endpoints are not removed automatically. No auto transcribe, arbitrary recipient send, delete/edit, batch, sticker or voice paths remain. No automatic push into a Dot conversation.
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `TELEGRAM_BOT_TOKEN` | — | Bot token from BotFather (required) |
-| `PORT` | `9532` | Server port |
-| `TZ_OFFSET_HOURS` | `0` | Timezone offset for timestamps (e.g. `8` for UTC+8) |
-| `MAX_MESSAGES` | `500` | Max messages to keep in local store |
-| `OPENROUTER_KEY` | — | OpenRouter API key for voice transcription (optional) |
-| `TTS_ENDPOINT` | — | TTS API URL for voice messages (optional) |
-
-## MCP Endpoint
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/mcp` | POST | MCP Streamable HTTP endpoint |
-| `/health` | GET | Health check (bot status + message count) |
-| `/stickers` | GET | Web UI for browsing stickers |
-
-## Tools
-
-| Tool | Description |
-|------|-------------|
-| `telegram_send_message` | Send a message to a chat |
-| `telegram_send_batch` | Send multiple messages in sequence |
-| `telegram_read_messages` | Read recent messages (from local store) |
-| `telegram_search_messages` | Search messages by keyword |
-| `telegram_react` | Add emoji reaction to a message |
-| `telegram_edit_message` | Edit a message the bot sent |
-| `telegram_delete_message` | Delete a message |
-| `telegram_get_chats` | List all known chats |
-| `telegram_send_sticker` | Send a sticker by name |
-| `telegram_list_stickers` | List available stickers |
-| `telegram_get_sticker_url` | Get sticker image URL by name |
-| `telegram_send_voice` | Send TTS voice message (requires TTS_ENDPOINT) |
-
-## Stickers
-
-The sticker system lets you send custom images by name. Edit `stickers.json` to add your own:
-
-```json
-{
-  "thumbs up": "https://example.com/thumbsup.png",
-  "celebration": "https://example.com/party.gif"
-}
-```
-
-Stickers are sent as photos via the Telegram API. Use any public image URL (PNG, JPG, GIF). Browse your stickers at `/stickers` in the web UI.
-
-## Voice Transcription
-
-Set `OPENROUTER_KEY` in `.env` to enable automatic transcription of incoming voice messages. Uses Gemini Flash via OpenRouter (essentially free). Transcribed text is appended to the stored message.
-
-## Use with Claude.ai
-
-Add this MCP server in Claude.ai settings:
-
-```
-URL: https://your-domain.com/mcp
-```
-
-Or use with [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) to expose your local server.
-
-## How Message Storage Works
-
-Telegram's Bot API doesn't provide message history. This server stores messages locally in `messages.json` as they arrive via polling. This means:
-
-- Only messages received **after** the bot starts are stored
-- The bot must be running to capture messages
-- Default limit is 500 messages (configurable via `MAX_MESSAGES`)
-- Messages persist across restarts
-
-## License
-
-MIT
+Original MIT license retained.
